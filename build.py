@@ -1,70 +1,74 @@
 #!/usr/bin/env python3
-"""Build LegacyTrainer.asi from a Linux GitHub Codespace."""
+"""
+Organize the flat source files into src/core, src/modules and src/utils,
+prepare a MinGW-w64 build environment, then build a Windows x64 .asi.
+
+Run from this directory: python3 build.py
+"""
 from pathlib import Path
-import os, shutil, subprocess, sys
+import shutil, subprocess, os, sys
 
-ROOT = Path(__file__).resolve().parent
-VENDOR = ROOT / "vendor"
-SDK_REPO = VENDOR / "ScriptHookV"
-OUT = ROOT / "dist"
-
-def run(args, cwd=None):
-    print("+", " ".join(map(str, args)), flush=True)
-    subprocess.run(list(map(str, args)), cwd=cwd, check=True)
-
-def ensure_tool(command, package):
-    if shutil.which(command):
-        return
-    if os.name != "posix":
-        raise SystemExit(f"Missing {command}; this script is for Ubuntu Codespaces.")
-    run(["sudo", "apt-get", "update"])
-    run(["sudo", "apt-get", "install", "-y", package])
-
+ROOT=Path(__file__).resolve().parent
+FLAT=ROOT/"flat_sources"
+SRC=ROOT/"src"
+VENDOR=ROOT/"vendor"
+OUT=ROOT/"dist"
+MAP={
+ "main.cpp":"", "Menu.cpp":"core", "Menu.h":"core",
+ "Input.cpp":"core", "Input.h":"core",
+ "Renderer.cpp":"core", "Renderer.h":"core",
+ "Player.cpp":"modules", "Player.h":"modules",
+ "Weapons.cpp":"modules", "Weapons.h":"modules",
+ "Aimbot.cpp":"modules", "Aimbot.h":"modules",
+ "ESP.cpp":"modules", "ESP.h":"modules",
+ "Vehicle.cpp":"modules", "Vehicle.h":"modules",
+ "Noclip.cpp":"modules", "Noclip.h":"modules",
+ "Money.cpp":"modules", "Money.h":"modules",
+ "Config.cpp":"utils", "Config.h":"utils",
+ "Logger.cpp":"utils", "Logger.h":"utils",
+}
+def run(args):
+ print("+"," ".join(map(str,args)),flush=True)
+ subprocess.run(list(map(str,args)),check=True)
+def organize():
+ print("=== Organizing source files ===")
+ for name,folder in MAP.items():
+  source=FLAT/name
+  if not source.exists():
+   raise SystemExit(f"Missing required source file: {source}")
+  target_dir=SRC/folder
+  target_dir.mkdir(parents=True,exist_ok=True)
+  target=target_dir/name
+  shutil.copy2(source,target)
+  print(f"{name} -> {target.relative_to(ROOT)}")
+ # keep the SDK include root discoverable from build config
+def ensure(command,package):
+ if not shutil.which(command):
+  if os.name!="posix": raise SystemExit(f"Missing {command}; builder expects Ubuntu Codespaces.")
+  run(["sudo","apt-get","update"])
+  run(["sudo","apt-get","install","-y",package])
 def main():
-    ensure_tool("x86_64-w64-mingw32-g++", "g++-mingw-w64-x86-64")
-    ensure_tool("git", "git")
-
-    if not SDK_REPO.exists():
-        VENDOR.mkdir(parents=True, exist_ok=True)
-        run(["git", "clone", "--depth", "1",
-             "https://github.com/Give-Two/ScriptHookV.git", str(SDK_REPO)])
-
-    headers = list(SDK_REPO.rglob("main.h"))
-    if not headers:
-        raise SystemExit("SDK main.h not found. Check the ScriptHookV SDK checkout.")
-    main_header = headers[0]
-    include_dir = main_header.parent
-
-    native_header = list(include_dir.rglob("natives.h"))
-    if not native_header:
-        raise SystemExit("natives.h not found beside the ScriptHookV SDK headers.")
-
-    libraries = list(SDK_REPO.rglob("*.a")) + list(SDK_REPO.rglob("*.lib"))
-    shv_lib = next((p for p in libraries if "scripthookv" in p.name.lower()), None)
-    if shv_lib is None:
-        raise SystemExit(
-            "ScriptHookV headers were found, but no ScriptHookV import library "
-            "(.a or .lib) was found. This repository checkout may not contain "
-            "the SDK linker library. A compatible SDK package is required."
-        )
-
-    OUT.mkdir(parents=True, exist_ok=True)
-    output = OUT / "LegacyTrainer.asi"
-    source = ROOT / "src" / "main.cpp"
-
-    cmd = [
-        "x86_64-w64-mingw32-g++",
-        "-std=c++17", "-O2", "-Wall", "-Wextra",
-        "-shared", "-static-libgcc", "-static-libstdc++",
-        "-Wl,--enable-stdcall-fixup",
-        f"-I{include_dir}",
-        str(source), str(shv_lib),
-        "-o", str(output),
-    ]
-    run(cmd, cwd=ROOT)
-    print(f"\nSUCCESS: {output}")
-    print("Copy the .asi beside GTA5.exe in GTA V Legacy.")
-    print("Install a compatible ScriptHookV.dll and ASI loader separately.")
-
-if __name__ == "__main__":
-    main()
+ organize()
+ ensure("x86_64-w64-mingw32-g++","g++-mingw-w64-x86-64")
+ ensure("git","git")
+ sdk=VENDOR/"ScriptHookV"
+ if not sdk.exists():
+  VENDOR.mkdir(parents=True,exist_ok=True)
+  run(["git","clone","--depth","1","https://github.com/Give-Two/ScriptHookV.git",str(sdk)])
+ headers=list(sdk.rglob("main.h"))
+ if not headers: raise SystemExit("ScriptHookV SDK main.h not found. Inspect vendor/ScriptHookV and send the output.")
+ include=headers[0].parent
+ libs=list(sdk.rglob("*.a"))+list(sdk.rglob("*.lib"))
+ lib=next((p for p in libs if "scripthookv" in p.name.lower()),None)
+ if not lib:
+  raise SystemExit("SDK headers found but no ScriptHookV import library (.a/.lib). The checked-out repo may not include the link library. Provide the official SDK package.")
+ OUT.mkdir(exist_ok=True)
+ sources=[str(p) for p in SRC.rglob("*.cpp")]
+ cmd=["x86_64-w64-mingw32-g++","-std=c++17","-O2","-Wall","-Wextra",
+      "-shared","-static-libgcc","-static-libstdc++","-Wl,--enable-stdcall-fixup",
+      f"-I{include}",f"-I{SRC}",*sources,str(lib),"-o",str(OUT/"LegacyTrainer.asi")]
+ run(cmd)
+ print("\\nBUILD SUCCESS: "+str(OUT/"LegacyTrainer.asi"))
+ print("This is a starter build; several feature modules are placeholders.")
+ print("Copy the ASI beside GTA5.exe only after testing in Story Mode.")
+if __name__=="__main__": main()
