@@ -1,0 +1,1 @@
+This project is an original starter implementation. ScriptHookV is a separate third-party project; consult its repository and license before redistributing its SDK files. This ZIP does not bundle ScriptHookV binaries or proprietary game files.
